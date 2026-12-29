@@ -1,0 +1,25 @@
+{{ csrf() }}
+<div class="fields">
+  <label>Гражданство
+    <select name="citizenship" required>
+      <option value="">Выберите страну</option>
+      {% for code, name in g.countries.items() %}
+      <option value="{{ code }}" {% if q.citizenship == code %}selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Дата въезда в РФ<input type="date" name="entry_date" value="{{ q.entry_date }}" required></label>
+</div>
+{% for key, question in g.questions.items() %}
+<label>{{ question }}
+  <select name="{{ key }}" required>
+    <option value="">Выберите ответ</option>
+    <option value="yes" {% if q.get(key) is sameas true %}selected{% endif %}>Да</option>
+    <option value="no" {% if q.get(key) is sameas false %}selected{% endif %}>Нет</option>
+  </select>
+</label>
+{% endfor %}
+<label>Подтверждающие документы
+  <input type="file" name="documents" multiple>
+</label>
+<p class="muted">При необходимости приложите до 3 файлов по 2 МБ каждый.</p>

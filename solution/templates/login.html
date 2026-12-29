@@ -1,0 +1,8 @@
+<section class="panel">
+  <h2 class="panel-title">Войти</h2>
+  <form class="panel-body" action="/access/login" method="post">
+    {{ csrf() }}
+    {% include "phone.html" %}
+    <button>Войти в кабинет</button>
+  </form>
+</section>

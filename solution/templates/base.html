@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Выбор порядка трудоустройства</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+{% macro csrf() %}<input type="hidden" name="csrf" value="{{ session.csrf }}">{% endmacro %}
+{% set specialist = g.user and g.user.role == 'specialist' %}
+<header class="top"><div class="wrap bar">
+  <a class="brand" href="/">Маршрут трудоустройства</a>
+  {% if g.user %}
+    <div class="account">{{ g.user.fullName }}
+      <form method="post" action="/access/logout">{{ csrf() }}<button>Выйти</button></form>
+    </div>
+  {% endif %}
+</div></header>
+<div class="wrap {{ 'workspace' if g.user else 'sign-in' }}">
+  {% if g.user %}
+  <aside>
+    <nav class="side-nav">
+      <a href="/" {% if not archive %}aria-current="page"{% endif %}>{{ 'Поступившие заявки' if specialist else 'Мои заявки' }}</a>
+      {% if not specialist %}<a href="/?view=history" {% if archive %}aria-current="page"{% endif %}>Оказанные услуги</a>{% endif %}
+    </nav>
+    {% if not specialist and request.path != '/new' %}<a class="button side-action" href="/new">Подать заявку</a>{% endif %}
+  </aside>
+  {% endif %}
+  <main class="content">
+    {% for kind, message in messages %}
+      <p role="status" class="{{ 'alert' if kind == 'error' else 'panel panel-body result' }}">{{ message }}</p>
+    {% endfor %}
+    {% block content %}{% endblock %}
+  </main>
+</div>
+</body>
+</html>
