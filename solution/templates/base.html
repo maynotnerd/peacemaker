@@ -24,7 +24,7 @@
       <a href="/" {% if not archive %}aria-current="page"{% endif %}>{{ 'Поступившие заявки' if specialist else 'Мои заявки' }}</a>
       {% if not specialist %}<a href="/?view=history" {% if archive %}aria-current="page"{% endif %}>Оказанные услуги</a>{% endif %}
     </nav>
-    {% if not specialist and request.path != '/new' %}<a class="button side-action" href="/new">Подать заявку</a>{% endif %}
+    {% if not specialist and request.url.path != '/new' %}<a class="button side-action" href="/new">Подать заявку</a>{% endif %}
   </aside>
   {% endif %}
   <main class="content">

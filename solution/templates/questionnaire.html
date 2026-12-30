@@ -8,7 +8,7 @@
       {% endfor %}
     </select>
   </label>
-  <label>Дата въезда в РФ<input type="date" name="entry_date" value="{{ q.entry_date }}" required></label>
+  <label>Дата въезда в РФ<input type="date" name="entry_date" max="{{ g.today }}" value="{{ q.entry_date }}" required></label>
 </div>
 {% for key, question in g.questions.items() %}
 <label>{{ question }}

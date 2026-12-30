@@ -1,7 +1,7 @@
 <form class="request-form" method="post">
   {{ csrf() }}
   <label>Каких сведений или документов не хватает?
-    <textarea name="comment" maxlength="1000" required></textarea>
+    <textarea name="comment" maxlength="1000" required>{{ comment }}</textarea>
   </label>
   <button class="secondary" name="action" value="request">Запросить дополнения</button>
 </form>

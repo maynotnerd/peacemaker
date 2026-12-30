@@ -8,9 +8,11 @@ from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
+from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.datastructures import FormData, UploadFile
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from auth import SessionService
@@ -39,7 +41,6 @@ app.mount("/static", StaticFiles(directory=ROOT / "static"))
 templates = Jinja2Templates(directory=ROOT / "templates")
 
 
-
 def localtime(value):
     return datetime.fromisoformat(value).astimezone(LOCAL).strftime("%d.%m.%Y %H:%M")
 
@@ -48,7 +49,7 @@ templates.env.filters["localtime"] = localtime
 
 
 async def submitted_form(request: Request):
-    async with request.form(max_files=3, max_fields=20) as form:
+    async with request.form(max_files=10, max_fields=20) as form:
         if not request.session.get("csrf") or request.session["csrf"] != form.get("csrf"):
             raise HTTPException(400, "Обновите страницу и повторите отправку.")
         yield form
@@ -64,6 +65,7 @@ class Context:
         self.user = self.auth.getCurrentUser(self.token)
         self.countries = dict(db.execute("SELECT code,name FROM countries"))
         self.questions = QUESTIONS
+        self.today = datetime.now(LOCAL).date().isoformat()
 
     def require(self, role):
         if not self.user or self.user.role != role:
@@ -77,12 +79,13 @@ class Context:
             raise HTTPException(403)
         return item
 
-    def page(self, name, **values):
+    def page(self, name, *, error=None, **values):
         session = self.request.session
         session.setdefault("csrf", secrets.token_hex(24))
+        messages = [("error", str(error))] if error else session.pop("messages", [])
         return templates.TemplateResponse(
             request=self.request, name=name,
-            context=dict(g=self, session=session, messages=session.pop("messages", []), **values),
+            context=dict(g=self, session=session, messages=messages, **values),
             headers={"Cache-Control": "private, no-store"},
         )
 
@@ -96,6 +99,28 @@ def context(request: Request):
 
 Page = Annotated[Context, Depends(context, scope="function")]
 Form = Annotated[FormData, Depends(submitted_form)]
+
+
+@app.exception_handler(StarletteHTTPException)
+@app.exception_handler(RequestValidationError)
+async def page_error(request: Request, error):
+    status = 404 if isinstance(error, RequestValidationError) else error.status_code
+    messages = {
+        400: "Не удалось отправить форму. Откройте её заново и проверьте данные.",
+        403: "Нет доступа. Проверьте, под какой учётной записью вы вошли.",
+        404: "Страница или документ не найдены.",
+        405: "Это действие недоступно.",
+    }
+    message = messages.get(status, "Не удалось выполнить действие.")
+    if status == 400 and isinstance(error, HTTPException):
+        message = error.detail
+    elif status == 400 and request.headers.get("content-type", "").startswith("multipart/"):
+        message = "Проверьте форму и вложения. Допустимо до трёх файлов по 2 МБ."
+    return templates.TemplateResponse(
+        request=request, name="error.html", status_code=status,
+        context={"message": message, "g": None, "messages": []},
+        headers=getattr(error, "headers", None),
+    )
 
 
 @app.exception_handler(Problem)
@@ -113,13 +138,19 @@ def inputs(form, countries):
             "entry_date": form.get("entry_date", "")}
     for key in QUESTIONS:
         data[key] = {"yes": True, "no": False}.get(form.get(key))
+    return data
+
+
+def attachments(form):
+    uploads = [file for file in form.getlist("documents") if isinstance(file, UploadFile) and file.filename]
+    if len(uploads) > 3:
+        raise Problem("Выберите не более трёх файлов и прикрепите их заново.")
     documents = []
-    for upload in form.getlist("documents"):
-        if isinstance(upload, UploadFile) and upload.filename:
-            content = upload.file.read(2 * 1024**2 + 1)
-            documents.append(Document(Path(upload.filename).name,
-                                      upload.content_type or "application/octet-stream", content))
-    return data, documents
+    for upload in uploads:
+        content = upload.file.read(2 * 1024**2 + 1)
+        documents.append(Document(Path(upload.filename).name,
+                                  upload.content_type or "application/octet-stream", content))
+    return documents
 
 
 @app.post("/access/{action}")
@@ -132,9 +163,13 @@ def access(action: str, form: Form, ctx: Page):
         response.delete_cookie("route_token")
     else:
         phone, code = form.get("phone", ""), form.get("code", "")
-        if action == "register":
-            ctx.auth.register(phone, code, form.get("name", ""))
-        active = ctx.auth.login(phone, code)
+        name = form.get("name", "")
+        try:
+            if action == "register":
+                ctx.auth.register(phone, code, name)
+            active = ctx.auth.login(phone, code)
+        except Problem as error:
+            return ctx.page("access.html", error=error, action=action, phone=phone, full_name=name)
         response.set_cookie("route_token", active.token, httponly=True, max_age=86400)
     ctx.request.session.clear()
     return response
@@ -161,11 +196,15 @@ def new(ctx: Page):
 @app.post("/new")
 def submit(form: Form, ctx: Page):
     ctx.require("applicant")
-    data, documents = inputs(form, ctx.countries)
+    data = inputs(form, ctx.countries)
     item = Application(ctx.user.id, data["citizenship"], data["entry_date"],
                        data["is_highly_qualified"], data["is_specialist_family_member"],
-                       data["is_resettlement_participant"], documents=documents)
-    item.submit()
+                       data["is_resettlement_participant"])
+    try:
+        item.documents = attachments(form)
+        item.submit()
+    except Problem as error:
+        return ctx.page("new.html", q=data, error=error)
     ctx.repo.save(item)
     return RedirectResponse(f"/applications/{item.id}", 303)
 
@@ -173,8 +212,12 @@ def submit(form: Form, ctx: Page):
 @app.get("/applications/{application_id}")
 def details(application_id: int, ctx: Page):
     item = ctx.application(application_id)
+    return application_page(ctx, item, item.questionnaire)
+
+
+def application_page(ctx, item, questionnaire, **values):
     applicant = ctx.db.execute("SELECT full_name FROM users WHERE id=?", (item.applicantId,)).fetchone()[0]
-    return ctx.page("details.html", item=item, applicant=applicant, q=item.questionnaire)
+    return ctx.page("details.html", item=item, applicant=applicant, q=questionnaire, **values)
 
 
 @app.post("/applications/{application_id}")
@@ -189,13 +232,21 @@ def update(application_id: int, form: Form, ctx: Page):
             ctx.require("applicant")
             if not item.pending or str(item.pending.id) != form.get("request_id"):
                 raise Problem("Обновите заявку. Запрос уже изменился.")
-            item.sendSupplement(*inputs(form, ctx.countries))
+            data = inputs(form, ctx.countries)
+            try:
+                item.sendSupplement(data, attachments(form))
+            except Problem as error:
+                return application_page(ctx, item, data, error=error)
         elif action == "start":
             ctx.require("specialist")
             item.startReview(ctx.user.id)
         elif action == "request":
             ctx.require("specialist")
-            item.requestSupplement(ctx.user.id, form.get("comment", ""))
+            comment = form.get("comment", "")
+            try:
+                item.requestSupplement(ctx.user.id, comment)
+            except Problem as error:
+                return application_page(ctx, item, item.questionnaire, error=error, comment=comment)
         else:
             raise HTTPException(400)
         ctx.repo.save(item)

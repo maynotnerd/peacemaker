@@ -2,6 +2,7 @@
   <h2 class="panel-title">Войти</h2>
   <form class="panel-body" action="/access/login" method="post">
     {{ csrf() }}
+    {% set form_action = "login" %}
     {% include "phone.html" %}
     <button>Войти в кабинет</button>
   </form>

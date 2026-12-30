@@ -2,7 +2,8 @@
   <h2 class="panel-title">Регистрация заявителя</h2>
   <form class="panel-body" action="/access/register" method="post">
     {{ csrf() }}
-    <label>Имя<input name="name" required maxlength="100" autocomplete="name"></label>
+    <label>Имя<input name="name" value="{{ full_name }}" required maxlength="100" autocomplete="name"></label>
+    {% set form_action = "register" %}
     {% include "phone.html" %}
     <button class="secondary">Создать учётную запись</button>
   </form>
